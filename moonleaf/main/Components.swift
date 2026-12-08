@@ -533,7 +533,10 @@ struct CircleIconButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        let button = Button(action: action) {
+        let button = Button(action: {
+            IconTooltip.shared.dismiss()
+            action()
+        }) {
             ZStack {
                 switch style {
                 case .neutral:
@@ -659,10 +662,12 @@ private struct IconTooltipLabel: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.primary)
             .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.6))
+            .fixedSize()
     }
 }
 
@@ -684,6 +689,10 @@ private final class IconTooltip {
 
     func cancel(owner: ObjectIdentifier) {
         guard self.owner == owner else { return }
+        dismiss()
+    }
+
+    func dismiss() {
         token = UUID()
         self.owner = nil
         window?.orderOut(nil)
@@ -694,9 +703,18 @@ private final class IconTooltip {
         let measured = (text as NSString).size(withAttributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
         ])
-        let size = NSSize(width: ceil(measured.width) + 18, height: ceil(measured.height) + 10)
         let host = NSHostingView(rootView: IconTooltipLabel(text: text))
+        if #available(macOS 13.0, *) {
+            host.sizingOptions = []
+        }
+        let fitting = host.fittingSize
+        let size = NSSize(
+            width: ceil(fitting.width > 0 ? fitting.width : measured.width + 18),
+            height: ceil(fitting.height > 0 ? fitting.height : measured.height + 10)
+        )
         host.frame = NSRect(origin: .zero, size: size)
+        host.translatesAutoresizingMaskIntoConstraints = true
+        host.autoresizingMask = [.width, .height]
         let window = self.window ?? NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
