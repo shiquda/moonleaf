@@ -1,6 +1,6 @@
 cask "moonleaf" do
-  version "4.2.0"
-  sha256 "5cffe451bb2c7cab147387e5aef861632a5b8ba075987b1bd7b67ecc96abf59b"
+  version "4.2.1"
+  sha256 "40de903019105e1348a139ef1b56e023d783921dfa4346e780d8845a6bebbeed"
 
   url "https://github.com/shiquda/moonleaf/releases/download/v#{version}/moonleaf.dmg"
   name "moonleaf"
