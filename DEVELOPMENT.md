@@ -36,6 +36,8 @@ Use a disposable app bundle and a fixture home (`open -n --env CFFIXED_USER_HOME
 
 A release is published by [`.github/workflows/release.yml`](./.github/workflows/release.yml), either from a pushed `v*` tag or by dispatching the workflow with a tag name (if the tag does not exist yet it is created at the tip of `main`). The tag must look like `v4.1.0` or `v4.1.0.beta.1`; `release-version.sh` turns it into the user-facing version plus the monotonic numeric `CFBundleVersion` that Sparkle compares.
 
+Release notes come from `CHANGELOG.md`, not from commit subjects. Before tagging, add a `## [<version>] - <date>` section with `### Added` / `### Changed` / `### Fixed` entries written for users (the version without the `v`, so `4.1.0.beta.1` for `v4.1.0.beta.1`). `release-notes-from-changelog.sh` copies that section verbatim into the notes and stops the job when it is missing or empty. The same notes feed the GitHub release and the Sparkle appcast.
+
 | Script | Purpose |
 | --- | --- |
 | `release-version.sh <tag>` | Prints the user-facing version and the numeric build version for a tag. |
@@ -44,6 +46,7 @@ A release is published by [`.github/workflows/release.yml`](./.github/workflows/
 | `package_dmg.sh` | Builds `moonleaf.dmg` (volume `moonleaf`, `moonleaf.app` at the root) and writes its `sha256`. |
 | `notarize.sh` | `notarytool submit [--wait\|--no-wait]`, then `stapler staple`, `stapler validate`, and a Gatekeeper assessment of the image. |
 | `generate-appcast.sh` | Writes the Sparkle appcast and verifies its enclosure signature before returning. |
+| `release-notes-from-changelog.sh <tag> <sha256> [changelog]` | Prints the notes for a tag: the fork note, the Homebrew install block, the `## [VERSION]` body from `CHANGELOG.md` verbatim, and the verification line. Fails when the section is missing or empty. |
 | `verify-release.sh` | Fail-closed check of a staged release: checksum, appcast metadata, Ed25519 signature, and the version inside the mounted image. |
 | `generate-cask.sh` / `generate-sparkle-keys.sh` | Homebrew cask generation / one-time Ed25519 key pair creation. |
 
