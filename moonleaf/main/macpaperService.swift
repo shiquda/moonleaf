@@ -75,13 +75,14 @@ class macpaperService: NSObject, ObservableObject {
             }
         }
 
-        var seconds: Double {
-            switch self {
-            case .fifteenMin: return 15 * 60
-            case .oneHour: return 60 * 60
-            case .threeHour: return 3 * 60 * 60
-            case .daily: return 24 * 60 * 60
-            }
+        var seconds: Double { RotationSchedule.seconds(rawValue) ?? 60 * 60 }
+
+        /// The stored codes come from `RotationSchedule`; nothing here spells them out.
+        static let allCases: [ShuffleInterval] = RotationSchedule.storedValues.compactMap(ShuffleInterval.init(rawValue:))
+
+        /// Reads a stored interval, including the minute codes older builds wrote.
+        static func stored(_ raw: String?) -> ShuffleInterval {
+            ShuffleInterval(rawValue: RotationSchedule.stored(raw)) ?? .oneHour
         }
     }
 
@@ -221,8 +222,7 @@ class macpaperService: NSObject, ObservableObject {
             return
         }
         guard shuffleLoop == nil else { return }
-        let intervalRaw = UserDefaults.standard.string(forKey: shuffleIntervalKey)
-        let interval = intervalRaw.flatMap(ShuffleInterval.init(rawValue:)) ?? .oneHour
+        let interval = ShuffleInterval.stored(UserDefaults.standard.string(forKey: shuffleIntervalKey))
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .background))
         timer.schedule(deadline: .now() + interval.seconds, repeating: interval.seconds)
         timer.setEventHandler { macpaperService.shuffleTick() }
@@ -407,10 +407,7 @@ class macpaperService: NSObject, ObservableObject {
         shuffleEnabled = UserDefaults.standard.bool(forKey: "moonleaf_shuffleEnabled")
         perSpaceShuffle = UserDefaults.standard.bool(forKey: "moonleaf_perSpaceShuffle")
 
-        if let intervalRaw = UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval"),
-           let interval = ShuffleInterval(rawValue: intervalRaw) {
-            shuffleInterval = interval
-        }
+        shuffleInterval = ShuffleInterval.stored(UserDefaults.standard.string(forKey: macpaperService.shuffleIntervalKey))
     }
 
     private func loadInitialConfigAsync() {

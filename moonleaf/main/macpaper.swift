@@ -288,12 +288,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         service.set_wp(wallpaper)
     }
 
+    /// Same scope as the window's shuffle button: every live desktop gets a
+    /// fresh picture, not only the one under the pointer.
     @MainActor
     @objc func shuffle_now() {
         let playback = PlaybackCoordinator.shared
         playback.refreshForCommand()
-        guard let target = playback.currentTarget(displayUUID: SpaceBinding.currentDisplayUUID()) else { return }
-        let report = playback.randomWallpaper(keys: [target.key])
+        let keys = playback.shuffleTargets().map(\.key)
+        guard !keys.isEmpty else {
+            showStatus(NSLocalizedString("scope_no_current", comment: ""))
+            return
+        }
+        let report = playback.randomWallpaper(keys: keys)
         if report.values.contains(where: { $0 != .applied && $0 != .pending }), let message = playback.statusMessage {
             showStatus(message)
         }

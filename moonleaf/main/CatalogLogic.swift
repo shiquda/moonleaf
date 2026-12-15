@@ -357,14 +357,45 @@ enum ApplyCommit {
     }
 }
 
+/// Every rotation length the app writes. One spelling is stored — the raw
+/// value below — and anything else is read back into the nearest of these, so
+/// sessions saved under the retired "1" / "5" / "60" codes keep their meaning.
 enum RotationSchedule {
+    static let storedValues: [String] = ["15min", "1hr", "3hr", "daily"]
+    static let fallback = "1hr"
+
+    /// Stored spelling for any interval a session, list or preference holds.
+    static func stored(_ raw: String?) -> String {
+        switch legacy(raw) {
+        case "15min": return "15min"
+        case "3hr": return "3hr"
+        case "daily": return "daily"
+        default: return fallback
+        }
+    }
+
+    /// The old codes were minutes; they stay readable for sessions saved before
+    /// the rename. "5" meant five minutes, so it reads as the shortest interval.
+    private static func legacy(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        if storedValues.contains(raw) { return raw }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch text {
+        case "15min", "15", "15minute": return "15min"
+        case "1hr", "1", "60", "1hour": return "1hr"
+        case "3hr", "3", "180", "3hour": return "3hr"
+        case "daily", "day", "24hr", "1440": return "daily"
+        case "5", "10", "30", "5min", "10min", "30min": return "15min"
+        default: return nil
+        }
+    }
+
     static func seconds(_ raw: String) -> TimeInterval? {
-        switch raw {
-        case "1": return 60
-        case "5": return 300
-        case "10": return 600
-        case "30": return 1800
-        case "60": return 3600
+        switch legacy(raw) {
+        case "15min": return 15 * 60
+        case "1hr": return 60 * 60
+        case "3hr": return 3 * 60 * 60
+        case "daily": return 24 * 60 * 60
         default: return nil
         }
     }
@@ -389,8 +420,13 @@ enum RotationSchedule {
         if followsLibraryShuffle(listKind) {
             guard libraryShuffleEnabled else { return false }
         }
-        let interval = seconds(intervalRaw) ?? 300
-        return now.timeIntervalSince(lastRotatedAt ?? .distantPast) >= interval
+        guard let last = lastRotatedAt else { return true }
+        return now.timeIntervalSince(last) >= rotationLength(intervalRaw)
+    }
+
+    /// An unreadable interval falls back to an hour rather than firing at once.
+    static func rotationLength(_ raw: String?) -> TimeInterval {
+        seconds(raw ?? fallback) ?? 60 * 60
     }
 }
 

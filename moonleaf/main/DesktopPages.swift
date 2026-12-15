@@ -168,7 +168,7 @@ struct UsagePage: View {
             icon: "shuffle",
             isDisabled: playback.applyPending || playback.targets.isEmpty
         ) {
-            runRandom(playback.targets.filter { !playback.targetUnavailable($0.key) }.map(\.key))
+            runRandom(playback.shuffleTargets().map(\.key))
         }
     }
 
