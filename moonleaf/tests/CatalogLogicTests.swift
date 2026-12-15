@@ -141,18 +141,31 @@ func testCommitPaintAndSchedule() {
     ), "a bound hidden desktop is a successful apply")
 
     let now = Date(timeIntervalSince1970: 10_000)
+    Check.expect(!RotationSchedule.isDue(
+        listKind: "playlist", rotationEnabled: true, paused: false, unavailable: false,
+        intervalRaw: "15min", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: false
+    ), "a named list waits its whole interval")
     Check.expect(RotationSchedule.isDue(
         listKind: "playlist", rotationEnabled: true, paused: false, unavailable: false,
-        intervalRaw: "1", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: false
+        intervalRaw: "15min", lastRotatedAt: now.addingTimeInterval(-16 * 60), now: now, libraryShuffleEnabled: false
     ), "named list rotates on its own interval while library shuffle is off")
     Check.expect(!RotationSchedule.isDue(
         listKind: "playlist", rotationEnabled: true, paused: false, unavailable: false,
-        intervalRaw: "5", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: true
+        intervalRaw: "1hr", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: true
     ), "a longer list interval is not the global one-minute tick")
     Check.expect(!RotationSchedule.isDue(
         listKind: "library", rotationEnabled: true, paused: false, unavailable: false,
-        intervalRaw: "1", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: false
+        intervalRaw: "15min", lastRotatedAt: now.addingTimeInterval(-61), now: now, libraryShuffleEnabled: false
     ), "library pool stays off when library shuffle is off")
+    Check.expect(RotationSchedule.stored("1") == "1hr", "the old minute code reads as the hour it meant")
+    Check.expect(RotationSchedule.stored("5") == "15min", "the five-minute code reads as the shortest interval")
+    Check.expect(RotationSchedule.stored("60") == "1hr", "the old sixty code reads as an hour")
+    Check.expect(RotationSchedule.stored("daily") == "daily", "a stored interval stays as written")
+    Check.expect(RotationSchedule.stored("1hr") == "1hr", "a current interval stays as written")
+    Check.expect(RotationSchedule.stored("nonsense") == "1hr", "an unknown interval falls back to the default")
+    Check.expect(RotationSchedule.seconds("1hr") == 3600, "a stored interval keeps its length")
+    Check.expect(RotationSchedule.seconds("5") == 900, "an old minute code keeps its nearest length")
+    Check.expect(RotationSchedule.rotationLength("bogus") == 3600, "an unreadable interval rotates hourly")
 }
 
 func testRandomChoice() {

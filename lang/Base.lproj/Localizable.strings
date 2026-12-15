@@ -124,7 +124,7 @@
 "settings_default_volume" = "Default Volume";
 
 "settings_shuffle" = "Shuffle Wallpapers";
-"settings_shuffle_desc" = "Automatically rotate through your wallpaper library";
+"settings_shuffle_desc" = "Automatically rotate the wallpaper on every desktop";
 "settings_per_desktop_shuffle" = "Different Wallpaper on Every Desktop";
 "settings_per_desktop_shuffle_desc" = "Give each desktop its own wallpaper and rotate the library through them without repeats";
 "settings_shuffle_interval" = "Change every";

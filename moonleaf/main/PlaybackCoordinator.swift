@@ -403,7 +403,7 @@ final class PlaybackCoordinator: ObservableObject {
                 playlistID: nil,
                 playlistName: nil,
                 order: existing?.order ?? "random",
-                interval: existing?.interval ?? UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval") ?? "5",
+                interval: RotationSchedule.stored(existing?.interval ?? UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval")),
                 folderPath: folderPath,
                 includeSubdirectories: includeSubdirectories,
                 rotationEnabled: true
@@ -444,20 +444,69 @@ final class PlaybackCoordinator: ObservableObject {
         clearTarget(target.key)
     }
 
+    /// The library shuffle switch covers every live desktop, not only the one
+    /// under the pointer: a desktop it did not reach would sit unchanged while
+    /// the others rotated. Desktops the user paused stay paused.
+    ///
+    /// Turning it on changes those desktops right away, so the switch has a
+    /// visible effect, and the next tick then waits a full interval instead of
+    /// firing at once off a weeks-old stamp.
     func enableRotationOnCurrentDesktop() {
-        guard let target = currentTarget(displayUUID: SpaceBinding.currentDisplayUUID()) else { return }
-        if session(for: target.key) != nil {
-            catalog.mutate { file in
-                guard let index = file.sessions.firstIndex(where: { $0.targetKey == target.key }) else { return }
+        let live = shuffleTargets()
+        guard !live.isEmpty else { return }
+        let now = Date()
+        let held = Set(pendingByTarget.keys)
+        var seeded: [String] = []
+        var noClock: [String] = []
+        catalog.mutate { file in
+            for target in live {
+                guard let index = file.sessions.firstIndex(where: { $0.targetKey == target.key }) else {
+                    seeded.append(target.key)
+                    continue
+                }
+                guard !file.sessions[index].paused else { continue }
                 file.sessions[index].rotationEnabled = true
                 if RotationSchedule.followsLibraryShuffle(file.sessions[index].listKind) {
                     file.sessions[index].listKind = "library"
                 }
+                // A snapshot written before this fix carries no clock on the
+                // session that holds the picture. Lifting it from the asset
+                // keeps a desktop that changed minutes ago from counting as
+                // weeks overdue; one with nothing on record changes now.
+                if file.sessions[index].lastRotatedAt == nil,
+                   let assetID = file.sessions[index].assetID,
+                   let added = file.assets.first(where: { $0.id == assetID })?.addedAt {
+                    file.sessions[index].lastRotatedAt = added
+                }
+                if file.sessions[index].lastRotatedAt == nil {
+                    file.sessions[index].lastRotatedAt = now
+                    noClock.append(target.key)
+                }
             }
-            reloadPublished()
-            return
         }
-        _ = assignPool(kind: "library", targetKey: target.key)
+        for key in seeded {
+            _ = assignPool(kind: "library", targetKey: key)
+        }
+        reloadPublished()
+        let due = Set(noClock).union(live.filter { target in
+            guard let session = session(for: target.key), !seeded.contains(target.key),
+                  !held.contains(target.key), !noClock.contains(target.key),
+                  RotationSchedule.followsLibraryShuffle(session.listKind) else { return false }
+            return RotationSchedule.isDue(
+                listKind: session.listKind,
+                rotationEnabled: true,
+                paused: session.paused,
+                unavailable: session.unavailable,
+                intervalRaw: session.interval,
+                lastRotatedAt: session.lastRotatedAt,
+                now: now,
+                libraryShuffleEnabled: true
+            )
+        }.map(\.key))
+        for key in due where !held.contains(key) {
+            guard let session = session(for: key), !seeded.contains(key) else { continue }
+            advance(session, origin: "automatic")
+        }
     }
 
     func next(targetKey: String) {
@@ -466,6 +515,12 @@ final class PlaybackCoordinator: ObservableObject {
             return
         }
         advance(session, origin: "manual")
+    }
+
+    /// Every live desktop, in display order. Shuffle-all uses this so a manual
+    /// pick from the menu bar and the window's button cover the same desktops.
+    func shuffleTargets() -> [DesktopTarget] {
+        targets.filter { !targetUnavailable($0.key) }
     }
 
     func randomWallpaper(keys: [String], randomIndex: @escaping (Int) -> Int = { Int.random(in: 0..<$0) }) -> [String: RandomApplyOutcome] {
@@ -482,6 +537,8 @@ final class PlaybackCoordinator: ObservableObject {
                 recordRandom(key, outcomes: outcomes)
                 continue
             }
+            // A desktop that has not picked a source yet still gets a picture:
+            // it borrows the library the other desktops shuffle.
             let session = sessions.first { $0.targetKey == key }
             let source = RandomLogic.source(
                 listKind: session?.listKind,
@@ -489,7 +546,10 @@ final class PlaybackCoordinator: ObservableObject {
                 folderPath: session?.folderPath,
                 includeSubdirectories: session?.includeSubdirectories
             )
-            let items = randomItems(source)
+            var items = randomItems(source)
+            if case .missing = source {
+                items = randomItems(.library)
+            }
             switch RandomLogic.choose(candidates: items.map(\.id), current: session?.assetID, randomIndex: randomIndex) {
             case .noSource:
                 outcomes[key] = .noSource
@@ -503,6 +563,7 @@ final class PlaybackCoordinator: ObservableObject {
                 }
                 let target = targets.first { $0.key == key }
                 let listName = session?.playlistID.flatMap { id in playlists.first { $0.id == id }?.name }
+                let kind: String? = session?.listKind
                 let rotating = session?.rotationEnabled == true && session?.paused != true
                 let ok = apply(
                     path: item.path,
@@ -517,11 +578,11 @@ final class PlaybackCoordinator: ObservableObject {
                     playlistID: session?.playlistID,
                     playlistName: listName,
                     stamp: ListStamp(
-                        kind: Self.preservedListKind(session?.listKind),
+                        kind: kind,
                         playlistID: session?.playlistID,
                         playlistName: listName,
                         order: session?.order ?? "random",
-                        interval: session?.interval ?? UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval") ?? "5",
+                        interval: RotationSchedule.stored(session?.interval ?? UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval")),
                         folderPath: session?.folderPath,
                         includeSubdirectories: session?.includeSubdirectories,
                         rotationEnabled: session?.rotationEnabled ?? false
@@ -545,6 +606,12 @@ final class PlaybackCoordinator: ObservableObject {
         randomBatch = batch.values.contains(.pending) ? batch : nil
         applyPending = !pendingByTarget.isEmpty
         return batch
+    }
+
+    /// A live desktop rotates while its own switch is on. The library switch is
+    /// the one exception: it rotates every live desktop that has not been paused.
+    private func rotationEnabled(_ session: TargetSession, libraryShuffle: Bool) -> Bool {
+        session.rotationEnabled || (libraryShuffle && !session.paused)
     }
 
     private func recordRandom(_ key: String, outcomes: [String: RandomApplyOutcome]) {
@@ -593,12 +660,6 @@ final class PlaybackCoordinator: ObservableObject {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Nil and blank stay nil. An explicit library kind stays library. Neither becomes an empty string.
-    static func preservedListKind(_ kind: String?) -> String? {
-        if kind?.isEmpty == true { return nil }
-        return kind
-    }
-
     private func randomItems(_ source: RandomSource) -> [PoolItem] {
         switch source {
         case .playlist(let id):
@@ -615,11 +676,14 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func rotateDueSessions(now: Date = Date()) {
-        let libraryShuffle = UserDefaults.standard.bool(forKey: "moonleaf_shuffleEnabled")
+        rotateDueSessions(now: now, libraryShuffle: UserDefaults.standard.bool(forKey: "moonleaf_shuffleEnabled"))
+    }
+
+    private func rotateDueSessions(now: Date, libraryShuffle: Bool) {
         let held = Set(pendingByTarget.keys)
         for session in catalog.snapshot().sessions where !held.contains(session.targetKey) && RotationSchedule.isDue(
             listKind: session.listKind,
-            rotationEnabled: session.rotationEnabled,
+            rotationEnabled: rotationEnabled(session, libraryShuffle: libraryShuffle),
             paused: session.paused,
             unavailable: session.unavailable,
             intervalRaw: session.interval,
@@ -636,7 +700,7 @@ final class PlaybackCoordinator: ObservableObject {
             for index in file.sessions.indices {
                 let kind = file.sessions[index].listKind
                 if kind == nil || kind == "library" {
-                    file.sessions[index].interval = raw
+                    file.sessions[index].interval = RotationSchedule.stored(raw)
                 }
             }
         }
@@ -648,7 +712,7 @@ final class PlaybackCoordinator: ObservableObject {
         guard !trimmed.isEmpty else { return nil }
         let id = UUID()
         catalog.mutate { file in
-            file.playlists.append(NamedPlaylist(id: id, name: trimmed, assetIDs: [], order: "sequential", interval: "5"))
+            file.playlists.append(NamedPlaylist(id: id, name: trimmed, assetIDs: [], order: "sequential", interval: RotationSchedule.fallback))
         }
         reloadPublished()
         return id
@@ -705,7 +769,7 @@ final class PlaybackCoordinator: ObservableObject {
             file.playlists[index].interval = interval
             for sessionIndex in file.sessions.indices where file.sessions[sessionIndex].playlistID == id {
                 file.sessions[sessionIndex].order = order
-                file.sessions[sessionIndex].interval = interval
+                file.sessions[sessionIndex].interval = RotationSchedule.stored(interval)
             }
         }
         reloadPublished()
@@ -916,7 +980,7 @@ final class PlaybackCoordinator: ObservableObject {
             paused: false,
             pauseReason: nil,
             order: "random",
-            interval: UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval") ?? "5",
+            interval: RotationSchedule.stored(UserDefaults.standard.string(forKey: "moonleaf_shuffleInterval")),
             unavailable: false,
             provenance: "moonleaf",
             lastRotatedAt: nil
@@ -1240,7 +1304,7 @@ final class PlaybackCoordinator: ObservableObject {
                     paused: false,
                     pauseReason: nil,
                     order: "random",
-                    interval: "5",
+                    interval: RotationSchedule.fallback,
                     unavailable: false,
                     provenance: "moonleaf",
                     lastRotatedAt: nil
@@ -1462,7 +1526,7 @@ final class PlaybackCoordinator: ObservableObject {
                     paused: false,
                     pauseReason: nil,
                     order: "sequential",
-                    interval: "5",
+                    interval: RotationSchedule.fallback,
                     unavailable: false,
                     provenance: "moonleaf",
                     lastRotatedAt: nil

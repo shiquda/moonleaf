@@ -69,6 +69,8 @@ struct PlaybackChecks {
         testBindFailureRestoresEngine(playback)
         testStartupRecognizesDifferentMoonleafWallpapersPerDesktop(playback)
         testRandomWallpaperKeepsOtherDesktops(playback)
+        testShuffleAllCoversEveryDesktop(playback)
+        testLibrarySwitchReachesEveryDesktop(playback)
         testLibraryShuffleStopsAfterRandom(playback)
         testRandomVideoReceiptSummary(playback)
         testRandomReceiptArrivesBeforeNextApply(playback)
@@ -147,7 +149,7 @@ struct PlaybackChecks {
     static func testOverlayCommit(_ playback: PlaybackCoordinator) {
         let key = "d:DISPLAY-TEST|s:space-b"
         LibraryCatalog.shared.mutate { file in
-            file.sessions = [session(key: key, path: "/old.jpg", kind: "library", interval: "5", last: nil)]
+            file.sessions = [session(key: key, path: "/old.jpg", kind: "library", interval: "15min", last: nil)]
             file.history = []
         }
         playback.reloadForChecks()
@@ -172,7 +174,7 @@ struct PlaybackChecks {
                     playlistID: listID,
                     playlistName: "Review",
                     order: "sequential",
-                    interval: "1",
+                    interval: "15min",
                     folderPath: nil,
                     includeSubdirectories: nil,
                     rotationEnabled: true
@@ -220,16 +222,18 @@ struct PlaybackChecks {
 
     static func testListSchedule(_ playback: PlaybackCoordinator) {
         playback.reloadForChecks()
-        let now = Date()
+        let now = Date().addingTimeInterval(60)
+        UserDefaults.standard.set(false, forKey: "moonleaf_shuffleEnabled")
         LibraryCatalog.shared.mutate { file in
             file.sessions = [session(
                 key: "d:DISPLAY-TEST|s:space-b",
                 path: "/missing-list.mp4",
                 kind: "playlist",
-                interval: "60",
+                interval: "1hr",
                 last: now
             )]
         }
+        playback.reloadForChecks()
         playback.rotateDueSessions(now: now.addingTimeInterval(30))
         Check.expect(playback.statusMessage == nil, "a list inside its own interval does not advance")
 
@@ -238,10 +242,12 @@ struct PlaybackChecks {
                 key: "d:DISPLAY-TEST|s:space-b",
                 path: "/missing-list.mp4",
                 kind: "playlist",
-                interval: "1",
-                last: now.addingTimeInterval(-120)
+                interval: "15min",
+                last: now.addingTimeInterval(-16 * 60)
             )]
         }
+        playback.reloadForChecks()
+        let s2 = playback.session(for: "d:DISPLAY-TEST|s:space-b")
         playback.rotateDueSessions(now: now)
         Check.expect(
             playback.statusMessage == NSLocalizedString("list_empty", comment: ""),
@@ -250,6 +256,7 @@ struct PlaybackChecks {
     }
 
     static func testConcurrentDueTargets(_ playback: PlaybackCoordinator) {
+        UserDefaults.standard.set(false, forKey: "moonleaf_shuffleEnabled")
         let display = "DISPLAY-DUE"
         SpaceBinding.factsOverride = ["space-a", "space-b"].map { space in
             SpaceFact(
@@ -282,12 +289,13 @@ struct PlaybackChecks {
         let now = Date()
         LibraryCatalog.shared.mutate { file in
             file.sessions = [
-                session(key: keyA, path: fileA.path, kind: "playlist", interval: "1", last: now.addingTimeInterval(-120)),
-                session(key: keyB, path: fileB.path, kind: "playlist", interval: "1", last: now.addingTimeInterval(-120)),
+                session(key: keyA, path: fileA.path, kind: "playlist", interval: "15min", last: now.addingTimeInterval(-16 * 60)),
+                session(key: keyB, path: fileB.path, kind: "playlist", interval: "15min", last: now.addingTimeInterval(-16 * 60)),
             ]
             file.sessions[0].playlistID = listA
             file.sessions[1].playlistID = listB
         }
+        playback.reloadForChecks()
         playback.pendingByTarget = [:]
         playback.rotateDueSessions(now: now)
         let pendingA = playback.pendingByTarget[keyA]
@@ -312,7 +320,7 @@ struct PlaybackChecks {
         let when = Date(timeIntervalSince1970: 1_700_000_200)
         let request = "cleared-request"
         LibraryCatalog.shared.mutate { file in
-            file.sessions = [session(key: key, path: "/old.jpg", kind: "library", interval: "5", last: nil)]
+            file.sessions = [session(key: key, path: "/old.jpg", kind: "library", interval: "15min", last: nil)]
             file.history = []
         }
         playback.reloadForChecks()
@@ -428,7 +436,7 @@ struct PlaybackChecks {
             try? FileManager.default.removeItem(at: rejected)
         }
         LibraryCatalog.shared.mutate { file in
-            file.sessions = [session(key: key, path: old.path, kind: "library", interval: "5", last: nil)]
+            file.sessions = [session(key: key, path: old.path, kind: "library", interval: "15min", last: nil)]
             file.history = []
         }
         playback.reloadForChecks()
@@ -517,7 +525,7 @@ struct PlaybackChecks {
         let staleKey = "d:OLD-DISPLAY|s:old-space"
         LibraryCatalog.shared.mutate { file in
             file.assets = []
-            file.sessions = [session(key: staleKey, path: wp1.path, kind: "library", interval: "5", last: nil)]
+            file.sessions = [session(key: staleKey, path: wp1.path, kind: "library", interval: "15min", last: nil)]
             file.history = []
             file.suppressedRestoreKeys = []
             file.futureSaveDirectory = dir.path
@@ -630,13 +638,13 @@ struct PlaybackChecks {
                     targetKey: k1, assetID: assetA.id, assetName: assetA.name, path: assetA.path,
                     listKind: "playlist", playlistID: listID, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: true, paused: true, pauseReason: "manual", order: "sequential",
-                    interval: "60", unavailable: false, provenance: "moonleaf", lastRotatedAt: when
+                    interval: "1hr", unavailable: false, provenance: "moonleaf", lastRotatedAt: when
                 ),
                 TargetSession(
                     targetKey: k2, assetID: onlyAsset.id, assetName: onlyAsset.name, path: onlyAsset.path,
                     listKind: "playlist", playlistID: onlyList, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: false, paused: false, pauseReason: nil, order: "random",
-                    interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                    interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                 ),
             ]
         }
@@ -652,7 +660,7 @@ struct PlaybackChecks {
         Check.expect(playback.session(for: k1)?.playlistID == listID, "shuffle does not switch the playlist")
         Check.expect(playback.session(for: k1)?.rotationEnabled == true, "shuffle does not turn rotation off")
         Check.expect(playback.session(for: k1)?.order == "sequential", "shuffle does not change list order")
-        Check.expect(playback.session(for: k1)?.interval == "60", "shuffle does not change the interval")
+        Check.expect(playback.session(for: k1)?.interval == "1hr", "shuffle does not change the interval")
         Check.expect(playback.session(for: k1)?.lastRotatedAt == when, "a paused desktop does not restart the rotation clock")
         Check.expect(playback.history.count == 1, "only the successful desktop is recorded")
         Check.expect(playback.history.last?.targetKeys == [k1], "history names the desktop that changed")
@@ -674,7 +682,149 @@ struct PlaybackChecks {
         Check.expect(failed[k2] == .noOther, "a failed neighbor does not invent a change")
     }
 
+    /// Two displays, three desktops, one of them on a playlist and the rest
+    /// never given a source. Shuffle-all must change all three, which is what
+    /// both entry points now pass in.
+    static func testShuffleAllCoversEveryDesktop(_ playback: PlaybackCoordinator) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moonleaf-all-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let files = ["x.jpg", "y.jpg", "z.jpg", "w.jpg"].map { dir.appendingPathComponent($0) }
+        for url in files {
+            try? Data([0xFF, 0xD8, 0xFF]).write(to: url)
+        }
+        defer {
+            SpaceBinding.factsOverride = nil
+            SpaceWallpapers.spacesOverride = nil
+            SpaceWallpapers.assignOverride = nil
+            SpaceWallpapers.paintDesktopOverride = nil
+            playback.libraryPoolOverride = nil
+            try? FileManager.default.removeItem(at: dir)
+        }
+        playback.libraryPoolOverride = dir.path
+        guard let listID = playback.createPlaylist(name: "Every desk") else {
+            Check.expect(false, "shuffle-all playlist was not created")
+            return
+        }
+        playback.addToPlaylist(paths: [files[0].path, files[1].path], playlistID: listID)
+
+        SpaceBinding.factsOverride = [
+            SpaceFact(displayUUID: "DISP-A", displayName: "Built-in", spaceUUID: "a-1", managedID: 41, isCurrent: false, type: 0),
+            SpaceFact(displayUUID: "DISP-B", displayName: "External", spaceUUID: "b-1", managedID: 42, isCurrent: false, type: 0),
+            SpaceFact(displayUUID: "DISP-B", displayName: "External", spaceUUID: "b-2", managedID: 43, isCurrent: false, type: 0),
+        ]
+        SpaceWallpapers.spacesOverride = [
+            SpaceWallpapers.Space(displayUUID: "DISP-A", uuid: "a-1", isCurrent: false),
+            SpaceWallpapers.Space(displayUUID: "DISP-B", uuid: "b-1", isCurrent: false),
+            SpaceWallpapers.Space(displayUUID: "DISP-B", uuid: "b-2", isCurrent: false),
+        ]
+        SpaceWallpapers.targetAssignmentsOverride = { _ in [:] }
+        SpaceWallpapers.assignOverride = { _ in true }
+        SpaceWallpapers.paintDesktopOverride = { _, _, _ in }
+        playback.refreshTopology(restoreMatching: false)
+        playback.pendingByTarget = [:]
+        let keyA = "d:DISP-A|s:a-1"
+        LibraryCatalog.shared.mutate { file in
+            file.history = []
+            file.sessions.removeAll { $0.targetKey.hasPrefix("d:DISP-A|") || $0.targetKey.hasPrefix("d:DISP-B|") }
+            let seeded = session(key: keyA, path: files[0].path, kind: "playlist", interval: "15min", last: nil)
+            file.sessions.append(seeded)
+            if let index = file.sessions.firstIndex(where: { $0.targetKey == keyA }) {
+                file.sessions[index].playlistID = listID
+            }
+        }
+        playback.reloadForChecks()
+        let keys = playback.shuffleTargets().map(\.key)
+        Check.expect(keys.count == 3, "shuffle-all lists every live desktop, got \(keys)")
+        let before = keys.compactMap { playback.session(for: $0)?.assetID }
+        let report = playback.randomWallpaper(keys: keys)
+        for key in keys {
+            Check.expect(report[key] == .applied, "\(key) changes on shuffle-all, got \(String(describing: report[key])) \(playback.statusMessage ?? "")")
+        }
+        let after = keys.compactMap { playback.session(for: $0)?.assetID }
+        Check.expect(after.count == 3, "every desktop has a source after shuffle-all, got \(after.count)")
+        let names = keys.map { key in (playback.session(for: key)?.path).map { ($0 as NSString).lastPathComponent } ?? "nil" }
+        let libraryNames = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        Check.expect(libraryNames.isSuperset(of: names), "shuffle-all picks from the library, got \(names)")
+        Check.expect(after.count == 3, "shuffle-all leaves all three desktops with a file, got \(after.count)")
+        Check.expect(before != after, "shuffle-all changes the desktops")
+
+        playback.refreshTopology(restoreMatching: false)
+        let afterRefresh = keys.compactMap { playback.session(for: $0)?.assetID }
+        Check.expect(afterRefresh == after, "a refresh keeps what shuffle-all set, got \(afterRefresh)")
+    }
+
+    /// The library switch reaches desktops that never turned rotation on, and
+    /// leaves a paused one alone.
+    static func testLibrarySwitchReachesEveryDesktop(_ playback: PlaybackCoordinator) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moonleaf-switch-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let files = ["a.jpg", "b.jpg", "c.jpg"].map { dir.appendingPathComponent($0) }
+        for url in files {
+            try? Data([0xFF, 0xD8, 0xFF]).write(to: url)
+        }
+        defer {
+            UserDefaults.standard.set(false, forKey: "moonleaf_shuffleEnabled")
+            SpaceWallpapers.paintDesktopOverride = nil
+            SpaceBinding.factsOverride = nil
+            SpaceWallpapers.spacesOverride = nil
+            SpaceWallpapers.assignOverride = nil
+            playback.libraryPoolOverride = nil
+            try? FileManager.default.removeItem(at: dir)
+        }
+        playback.libraryPoolOverride = dir.path
+        SpaceBinding.factsOverride = [
+            SpaceFact(displayUUID: "DISP-A", displayName: "Built-in", spaceUUID: "a-1", managedID: 51, isCurrent: false, type: 0),
+            SpaceFact(displayUUID: "DISP-B", displayName: "External", spaceUUID: "b-1", managedID: 52, isCurrent: false, type: 0),
+        ]
+        SpaceWallpapers.spacesOverride = [
+            SpaceWallpapers.Space(displayUUID: "DISP-A", uuid: "a-1", isCurrent: false),
+            SpaceWallpapers.Space(displayUUID: "DISP-B", uuid: "b-1", isCurrent: false),
+        ]
+        SpaceWallpapers.targetAssignmentsOverride = { _ in [:] }
+        SpaceWallpapers.assignOverride = { _ in true }
+        playback.refreshTopology(restoreMatching: false)
+        playback.pendingByTarget = [:]
+        let keyA = "d:DISP-A|s:a-1"
+        let keyB = "d:DISP-B|s:b-1"
+        guard playback.targets.contains(where: { $0.key == keyA }), playback.targets.contains(where: { $0.key == keyB }) else {
+            Check.expect(false, "switch desktops were not recognized, got \(playback.targets.map(\.key))")
+            return
+        }
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        LibraryCatalog.shared.mutate { file in
+            file.history = []
+            file.sessions = [
+                session(key: keyA, path: files[0].path, kind: "library", interval: "1hr", last: when),
+                session(key: keyB, path: files[1].path, kind: "", interval: "1hr", last: when),
+            ]
+            file.sessions[0].rotationEnabled = false
+            file.sessions[1].rotationEnabled = false
+            file.sessions[1].paused = true
+            file.sessions[1].pauseReason = "manual"
+        }
+        playback.reloadForChecks()
+        playback.pendingByTarget = [:]
+        playback.enableRotationOnCurrentDesktop()
+        Check.expect(playback.session(for: keyA)?.rotationEnabled == true, "the switch turns rotation on for a far desktop")
+        Check.expect(playback.session(for: keyB)?.rotationEnabled == false, "the switch leaves a paused desktop paused")
+        Check.expect(playback.session(for: keyA)?.path != files[0].path, "the first change after the switch is a different file, got \(playback.session(for: keyA)?.path ?? "nil")")
+        Check.expect(playback.session(for: keyB)?.path == files[1].path, "turning the switch on leaves the paused desktop alone")
+        let switched = playback.session(for: keyA)?.lastRotatedAt
+        Check.expect(switched != when, "the switch restarts the clock for the desktop it changed")
+
+        UserDefaults.standard.set(true, forKey: "moonleaf_shuffleEnabled")
+        playback.rotateDueSessions(now: Date().addingTimeInterval(30))
+        Check.expect(playback.session(for: keyA)?.lastRotatedAt == switched, "a desktop that just changed waits a full interval")
+        playback.rotateDueSessions(now: Date().addingTimeInterval(61 * 60))
+        Check.expect(playback.session(for: keyA)?.lastRotatedAt != switched, "the switch rotates that desktop an hour later")
+        Check.expect(playback.session(for: keyB)?.lastRotatedAt == when, "the paused desktop never rotates")
+        let seededB = playback.session(for: keyB)?.path
+        playback.rotateDueSessions(now: Date().addingTimeInterval(122 * 60))
+        Check.expect(playback.session(for: keyB)?.path == seededB, "the paused desktop keeps its file")
+    }
+
     static func testLibraryShuffleStopsAfterRandom(_ playback: PlaybackCoordinator) {
+        func reload() { playback.reloadForChecks() }
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("moonleaf-library-\(UUID().uuidString)", isDirectory: true)
             .resolvingSymlinksInPath()
@@ -721,7 +871,7 @@ struct PlaybackChecks {
                     targetKey: key, assetID: assetA.id, assetName: assetA.name, path: assetA.path,
                     listKind: nil, playlistID: nil, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: false, paused: false, pauseReason: nil, order: "sequential",
-                    interval: "1", unavailable: false, provenance: "moonleaf", lastRotatedAt: when
+                    interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: when
                 ),
             ]
         }
@@ -740,9 +890,11 @@ struct PlaybackChecks {
             SpaceFact(displayUUID: "DISP-A", displayName: "Built-in", spaceUUID: "space-lib", managedID: 31, isCurrent: true, type: 0),
         ]
         playback.refreshTopology(restoreMatching: false)
+        let atSwitch = playback.history.count
         playback.enableRotationOnCurrentDesktop()
         Check.expect(playback.session(for: key)?.rotationEnabled == true, "the desktop rotation can be turned on after a library shuffle")
         Check.expect(playback.session(for: key)?.listKind == "library", "turning rotation on keeps a library source, got \(playback.session(for: key)?.listKind ?? "nil")")
+        Check.expect(playback.history.count == atSwitch + 1, "turning the switch on changes the desktop right away")
         SpaceBinding.factsOverride = [
             SpaceFact(displayUUID: "DISP-A", displayName: "Built-in", spaceUUID: "space-lib", managedID: 31, isCurrent: false, type: 0),
         ]
@@ -750,16 +902,26 @@ struct PlaybackChecks {
         LibraryCatalog.shared.mutate { file in
             guard let index = file.sessions.firstIndex(where: { $0.targetKey == key }) else { return }
             file.sessions[index].lastRotatedAt = when
+            file.sessions[index].interval = "15min"
         }
+        UserDefaults.standard.set(false, forKey: "moonleaf_shuffleEnabled")
         playback.reloadForChecks()
+        // The switch left this desktop on one of the library files. Turning the
+        // shuffle off holds it there whatever the clock says.
         playback.rotateDueSessions(now: when.addingTimeInterval(120))
-        Check.expect(playback.session(for: key)?.path == assetB.path, "library rotation off keeps the shuffled wallpaper")
-        Check.expect(playback.history.count == afterRandom, "library rotation off does not record another success")
+        Check.expect(playback.session(for: key)?.path == assetA.path, "library rotation off keeps the shuffled wallpaper")
+        Check.expect(playback.history.count == atSwitch + 1, "library rotation off does not record another success")
 
         UserDefaults.standard.set(true, forKey: "moonleaf_shuffleEnabled")
-        playback.rotateDueSessions(now: when.addingTimeInterval(180))
-        Check.expect(playback.session(for: key)?.path == assetA.path, "library rotation on still advances, got \(playback.session(for: key)?.path ?? "nil")")
-        Check.expect(playback.history.count == afterRandom + 1, "library rotation on records the automatic change")
+        reload()
+        let justChanged = playback.session(for: key)?.lastRotatedAt ?? Date()
+        playback.rotateDueSessions(now: justChanged.addingTimeInterval(14 * 60))
+        reload()
+        Check.expect(playback.session(for: key)?.path == assetA.path, "a desktop that just changed waits")
+        playback.rotateDueSessions(now: justChanged.addingTimeInterval(16 * 60))
+        reload()
+        Check.expect(playback.session(for: key)?.path == assetB.path, "library rotation on still advances, got \(playback.session(for: key)?.path ?? "nil")")
+        Check.expect(playback.history.count == atSwitch + 2, "library rotation on records the automatic change, got \(playback.history.count)")
 
         UserDefaults.standard.set(false, forKey: "moonleaf_shuffleEnabled")
         LibraryCatalog.shared.mutate { file in
@@ -770,7 +932,7 @@ struct PlaybackChecks {
         playback.reloadForChecks()
         let beforeBlank = playback.history.count
         let blankPath = playback.session(for: key)?.path
-        playback.rotateDueSessions(now: when.addingTimeInterval(240))
+        playback.rotateDueSessions(now: when.addingTimeInterval(17 * 60))
         Check.expect(playback.session(for: key)?.path == blankPath, "a blank source does not bypass the library switch")
         Check.expect(playback.history.count == beforeBlank, "a blank source does not record a success while library rotation is off")
 
@@ -824,13 +986,13 @@ struct PlaybackChecks {
                     targetKey: k1, assetID: assetA.id, assetName: assetA.name, path: assetA.path,
                     listKind: "playlist", playlistID: listA, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: false, paused: true, pauseReason: "manual", order: "random",
-                    interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                    interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                 ),
                 TargetSession(
                     targetKey: k2, assetID: assetC.id, assetName: assetC.name, path: assetC.path,
                     listKind: "playlist", playlistID: listB, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: false, paused: false, pauseReason: nil, order: "random",
-                    interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                    interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                 ),
             ]
         }
@@ -925,13 +1087,13 @@ struct PlaybackChecks {
                         targetKey: k1, assetID: assetA.id, assetName: assetA.name, path: assetA.path,
                         listKind: "playlist", playlistID: listA, folderPath: nil, includeSubdirectories: nil,
                         rotationEnabled: false, paused: true, pauseReason: "manual", order: "random",
-                        interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                        interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                     ),
                     TargetSession(
                         targetKey: k2, assetID: assetC.id, assetName: assetC.name, path: assetC.path,
                         listKind: "playlist", playlistID: listB, folderPath: nil, includeSubdirectories: nil,
                         rotationEnabled: false, paused: false, pauseReason: nil, order: "random",
-                        interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                        interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                     ),
                 ]
             }
@@ -1165,7 +1327,7 @@ struct PlaybackChecks {
                     targetKey: keyA, assetID: assetSecond.id, assetName: assetSecond.name, path: second.path,
                     listKind: "playlist", playlistID: randList, folderPath: nil, includeSubdirectories: nil,
                     rotationEnabled: false, paused: false, pauseReason: nil, order: "sequential",
-                    interval: "5", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
+                    interval: "15min", unavailable: false, provenance: "moonleaf", lastRotatedAt: nil
                 )
             ]
         }
